@@ -1464,14 +1464,17 @@ static void set_migration_rates(stree_t * stree)
     }
   }
 
-  /* print migration matrix on screen */
-  fprintf(stdout, "\nMigration matrix:\n");
-  for (i = 0; i < nodes_count; ++i)
+  /* print migration matrix on screen (suppress for CNN mode) */
+  if (!opt_cnn_mode)
   {
-    for (j = 0; j < nodes_count; ++j)
-      printf(" %f", opt_mig_bitmatrix[i][j] ?
-                      opt_mig_specs[opt_migration_matrix[i][j]].M : 0);
-    printf("\n");
+    fprintf(stdout, "\nMigration matrix:\n");
+    for (i = 0; i < nodes_count; ++i)
+    {
+      for (j = 0; j < nodes_count; ++j)
+        printf(" %f", opt_mig_bitmatrix[i][j] ?
+                        opt_mig_specs[opt_migration_matrix[i][j]].M : 0);
+      printf("\n");
+    }
   }
 
   long needtheta;
@@ -2603,6 +2606,534 @@ static void check_taus(stree_t * stree)
   }
 }
 
+/* ============================================================================
+   CNN Simulation Mode - generates training data for neural network inference
+   ============================================================================ */
+
+/* Global pattern lookup state */
+static long cnn_total_patterns = 0;
+static long * cnn_pattern_offsets = NULL;  /* Cumulative pattern counts per pop */
+static long * cnn_samples_per_pop = NULL;
+static long cnn_n_pops = 0;
+
+/* Partition enumeration for a single population with n samples
+   Returns number of partitions of n into at most 4 parts (sorted descending) */
+static long count_partitions(long n)
+{
+  long count = 0;
+  long a, b, c, d;
+  for (a = n; a >= 1; a--)
+    for (b = MIN(a, n-a); b >= 0; b--)
+      for (c = MIN(b, n-a-b); c >= 0; c--)
+      {
+        d = n - a - b - c;
+        if (d <= c)
+          count++;
+      }
+  return count;
+}
+
+/* Generate all partitions of n into at most 4 parts
+   Fills output array with partitions in lexicographic order
+   Each partition is 4 values (a,b,c,d) where a>=b>=c>=d>=0 and a+b+c+d=n */
+static long generate_partitions(long n, long * output)
+{
+  long idx = 0;
+  long a, b, c, d;
+  for (a = n; a >= 1; a--)
+    for (b = MIN(a, n-a); b >= 0; b--)
+      for (c = MIN(b, n-a-b); c >= 0; c--)
+      {
+        d = n - a - b - c;
+        if (d <= c)
+        {
+          output[idx*4 + 0] = a;
+          output[idx*4 + 1] = b;
+          output[idx*4 + 2] = c;
+          output[idx*4 + 3] = d;
+          idx++;
+        }
+      }
+  return idx;
+}
+
+/* Convert nucleotide counts at a site for one population to partition index
+   counts[4] = number of each nucleotide (order doesn't matter under JC69)
+   Returns index into partition lookup table */
+static long counts_to_partition_index(long * counts, long n, long * partitions, long n_partitions)
+{
+  long i;
+  long sorted[4];
+
+  /* Sort counts in descending order */
+  for (i = 0; i < 4; i++) sorted[i] = counts[i];
+  for (i = 0; i < 3; i++)
+  {
+    for (long j = i+1; j < 4; j++)
+    {
+      if (sorted[j] > sorted[i])
+      {
+        long tmp = sorted[i];
+        sorted[i] = sorted[j];
+        sorted[j] = tmp;
+      }
+    }
+  }
+
+  /* Find matching partition */
+  for (i = 0; i < n_partitions; i++)
+  {
+    if (partitions[i*4+0] == sorted[0] &&
+        partitions[i*4+1] == sorted[1] &&
+        partitions[i*4+2] == sorted[2] &&
+        partitions[i*4+3] == sorted[3])
+      return i;
+  }
+
+  /* Should never reach here */
+  fatal("CNN: Could not find partition for counts [%ld,%ld,%ld,%ld]",
+        sorted[0], sorted[1], sorted[2], sorted[3]);
+  return -1;
+}
+
+/* Precomputed partition tables per population */
+static long ** cnn_partitions = NULL;
+static long * cnn_partition_counts = NULL;
+
+/* Initialize pattern lookup tables for given sample sizes */
+static void cnn_init_pattern_lookup(stree_t * stree)
+{
+  long i, p;
+
+  cnn_n_pops = stree->tip_count;
+  cnn_samples_per_pop = (long *)xmalloc(cnn_n_pops * sizeof(long));
+  cnn_partition_counts = (long *)xmalloc(cnn_n_pops * sizeof(long));
+  cnn_partitions = (long **)xmalloc(cnn_n_pops * sizeof(long *));
+  cnn_pattern_offsets = (long *)xmalloc((cnn_n_pops + 1) * sizeof(long));
+
+  /* Count partitions for each population */
+  cnn_total_patterns = 1;
+  for (p = 0; p < cnn_n_pops; p++)
+  {
+    cnn_samples_per_pop[p] = opt_sp_seqcount[p];
+    cnn_partition_counts[p] = count_partitions(cnn_samples_per_pop[p]);
+    cnn_total_patterns *= cnn_partition_counts[p];
+  }
+
+  /* Generate partition tables */
+  for (p = 0; p < cnn_n_pops; p++)
+  {
+    cnn_partitions[p] = (long *)xmalloc(cnn_partition_counts[p] * 4 * sizeof(long));
+    generate_partitions(cnn_samples_per_pop[p], cnn_partitions[p]);
+  }
+
+  /* Compute offsets for converting multi-population partition to pattern index */
+  cnn_pattern_offsets[0] = 1;
+  for (p = 0; p < cnn_n_pops; p++)
+    cnn_pattern_offsets[p+1] = cnn_pattern_offsets[p] * cnn_partition_counts[p];
+
+  printf("CNN mode: %ld populations, %ld total patterns\n", cnn_n_pops, cnn_total_patterns);
+  for (p = 0; p < cnn_n_pops; p++)
+    printf("  Pop %ld: %ld samples, %ld partitions\n",
+           p, cnn_samples_per_pop[p], cnn_partition_counts[p]);
+}
+
+static void cnn_free_pattern_lookup(void)
+{
+  long p;
+  if (cnn_partitions)
+  {
+    for (p = 0; p < cnn_n_pops; p++)
+      free(cnn_partitions[p]);
+    free(cnn_partitions);
+  }
+  if (cnn_samples_per_pop) free(cnn_samples_per_pop);
+  if (cnn_partition_counts) free(cnn_partition_counts);
+  if (cnn_pattern_offsets) free(cnn_pattern_offsets);
+}
+
+/* Convert a site column to a pattern index
+   site[i] contains nucleotide for sequence i (as char 1,2,4,8 for T,C,A,G)
+   seq_to_pop[i] gives population index for sequence i */
+static long cnn_site_to_pattern_index(char * site, long * seq_to_pop, long n_seqs)
+{
+  long i, p;
+  long pattern_idx = 0;
+  long counts[4];
+  long * pop_counts = (long *)alloca(cnn_n_pops * 4 * sizeof(long));
+
+  /* Initialize counts */
+  memset(pop_counts, 0, cnn_n_pops * 4 * sizeof(long));
+
+  /* Count nucleotides per population */
+  for (i = 0; i < n_seqs; i++)
+  {
+    p = seq_to_pop[i];
+    int nt = site[i];
+    /* nt is 1=T, 2=C, 4=A, 8=G - convert to 0,1,2,3 */
+    int nt_idx;
+    if (nt == 1) nt_idx = 0;
+    else if (nt == 2) nt_idx = 1;
+    else if (nt == 4) nt_idx = 2;
+    else if (nt == 8) nt_idx = 3;
+    else nt_idx = 0;  /* Default for ambiguous */
+    pop_counts[p * 4 + nt_idx]++;
+  }
+
+  /* Convert each population's counts to partition index and combine */
+  for (p = 0; p < cnn_n_pops; p++)
+  {
+    counts[0] = pop_counts[p*4 + 0];
+    counts[1] = pop_counts[p*4 + 1];
+    counts[2] = pop_counts[p*4 + 2];
+    counts[3] = pop_counts[p*4 + 3];
+
+    long part_idx = counts_to_partition_index(counts, cnn_samples_per_pop[p],
+                                              cnn_partitions[p], cnn_partition_counts[p]);
+    pattern_idx += part_idx * cnn_pattern_offsets[p];
+  }
+
+  return pattern_idx;
+}
+
+/* Compute site pattern counts for one locus */
+static void cnn_count_patterns(gtree_t * gtree, long * seq_to_pop,
+                               long * pattern_counts, long seq_length)
+{
+  long site, j;
+  long n_seqs = gtree->tip_count;
+  char * site_column = (char *)xmalloc(n_seqs * sizeof(char));
+
+  for (site = 0; site < seq_length; site++)
+  {
+    /* Extract column */
+    for (j = 0; j < n_seqs; j++)
+    {
+      char * seq = (char *)gtree->nodes[j]->data;
+      site_column[j] = seq[site];
+    }
+
+    /* Get pattern index and increment count */
+    long idx = cnn_site_to_pattern_index(site_column, seq_to_pop, n_seqs);
+    pattern_counts[idx]++;
+  }
+
+  free(site_column);
+}
+
+/* Sample a parameter value from prior specification */
+static double cnn_sample_from_prior(prior_spec_t * prior)
+{
+  switch (prior->type)
+  {
+    case 0:  /* Fixed */
+      return prior->value;
+    case 1:  /* Uniform */
+      return prior->lo + legacy_rndu(thread_index_zero) * (prior->hi - prior->lo);
+    case 2:  /* Log-uniform */
+      return legacy_rnd_loguniform(thread_index_zero, prior->lo, prior->hi);
+    default:
+      fatal("CNN: Invalid prior type %ld", prior->type);
+  }
+  return 0;
+}
+
+/* Sample tau recursively to ensure parent > child constraint */
+static void cnn_sample_tau_recursive(snode_t * node, double max_tau)
+{
+  if (!node->left && !node->right)
+    return;  /* Leaf node */
+
+  double lo = opt_cnn_tau_prior.lo;
+  double hi = MIN(opt_cnn_tau_prior.hi, max_tau);
+
+  if (hi <= lo)
+    hi = lo + 1e-10;
+
+  if (opt_cnn_tau_prior.type == 2)  /* Log-uniform */
+  {
+    if (lo < 1e-10) lo = 1e-10;
+    node->tau = legacy_rnd_loguniform(thread_index_zero, lo, hi);
+  }
+  else  /* Uniform */
+  {
+    node->tau = lo + legacy_rndu(thread_index_zero) * (hi - lo);
+  }
+
+  if (node->left)
+    cnn_sample_tau_recursive(node->left, node->tau);
+  if (node->right)
+    cnn_sample_tau_recursive(node->right, node->tau);
+}
+
+/* Sample all parameters from priors */
+static void cnn_sample_parameters(stree_t * stree)
+{
+  long i;
+
+  /* Sample thetas for all nodes */
+  if (opt_cnn_theta_prior.type >= 0)
+  {
+    for (i = 0; i < stree->tip_count + stree->inner_count; i++)
+    {
+      stree->nodes[i]->theta = cnn_sample_from_prior(&opt_cnn_theta_prior);
+    }
+  }
+
+  /* Sample taus (root first, then children with constraint) */
+  if (opt_cnn_tau_prior.type >= 0)
+  {
+    cnn_sample_tau_recursive(stree->root, opt_cnn_tau_prior.hi);
+  }
+
+  /* Sample migration rates */
+  if (opt_migration && opt_cnn_M_prior.type >= 0)
+  {
+    for (i = 0; i < opt_migration_count; i++)
+      opt_mig_specs[i].M = cnn_sample_from_prior(&opt_cnn_M_prior);
+  }
+}
+
+/* Write CNN binary file header */
+static void cnn_write_header(FILE * fp, stree_t * stree)
+{
+  long i;
+  uint32_t val;
+
+  /* Magic */
+  fwrite("CNN2", 1, 4, fp);
+
+  /* Version: 2 = per-locus patterns (uint16), 1 = aggregated (uint32) */
+  val = 2;
+  fwrite(&val, sizeof(uint32_t), 1, fp);
+
+  /* Number of populations */
+  val = (uint32_t)stree->tip_count;
+  fwrite(&val, sizeof(uint32_t), 1, fp);
+
+  /* Number of patterns */
+  val = (uint32_t)cnn_total_patterns;
+  fwrite(&val, sizeof(uint32_t), 1, fp);
+
+  /* Number of parameters: all thetas + taus + migrations */
+  long n_params = stree->tip_count + stree->inner_count;  /* all thetas */
+  n_params += stree->inner_count;  /* taus */
+  if (opt_migration)
+    n_params += opt_migration_count;  /* M values */
+
+  val = (uint32_t)n_params;
+  fwrite(&val, sizeof(uint32_t), 1, fp);
+
+  /* Number of loci */
+  val = (uint32_t)opt_locus_count;
+  fwrite(&val, sizeof(uint32_t), 1, fp);
+
+  /* Sequence length */
+  val = (uint32_t)opt_locus_simlen;
+  fwrite(&val, sizeof(uint32_t), 1, fp);
+
+  /* Samples per population */
+  for (i = 0; i < stree->tip_count; i++)
+  {
+    val = (uint32_t)opt_sp_seqcount[i];
+    fwrite(&val, sizeof(uint32_t), 1, fp);
+  }
+}
+
+/* Write one simulation record (per-locus patterns + parameters) */
+static void cnn_write_record(FILE * fp, long * patterns, stree_t * stree)
+{
+  long i, locus;
+
+  /* Write per-locus pattern counts as uint16 (sufficient for seq_len up to 65535) */
+  for (locus = 0; locus < opt_locus_count; locus++)
+  {
+    long * locus_patterns = patterns + locus * cnn_total_patterns;
+    for (i = 0; i < cnn_total_patterns; i++)
+    {
+      uint16_t val = (uint16_t)locus_patterns[i];
+      fwrite(&val, sizeof(uint16_t), 1, fp);
+    }
+  }
+
+  /* Write parameters in log scale as doubles */
+  /* Thetas - write all of them */
+  for (i = 0; i < stree->tip_count + stree->inner_count; i++)
+  {
+    double val = log(stree->nodes[i]->theta);
+    fwrite(&val, sizeof(double), 1, fp);
+  }
+
+  /* Taus */
+  for (i = stree->tip_count; i < stree->tip_count + stree->inner_count; i++)
+  {
+    double val = log(stree->nodes[i]->tau);
+    fwrite(&val, sizeof(double), 1, fp);
+  }
+
+  /* Migration rates */
+  if (opt_migration)
+  {
+    for (i = 0; i < opt_migration_count; i++)
+    {
+      double val = log(opt_mig_specs[i].M);
+      fwrite(&val, sizeof(double), 1, fp);
+    }
+  }
+}
+
+/* Build sequence to population mapping */
+static long * cnn_build_seq_to_pop(stree_t * stree, long * n_seqs_out)
+{
+  long i, j, k;
+  long total_seqs = 0;
+  for (i = 0; i < stree->tip_count; i++)
+    total_seqs += opt_sp_seqcount[i];
+
+  long * seq_to_pop = (long *)xmalloc(total_seqs * sizeof(long));
+  k = 0;
+  for (i = 0; i < stree->tip_count; i++)
+  {
+    for (j = 0; j < opt_sp_seqcount[i]; j++)
+      seq_to_pop[k++] = i;
+  }
+
+  *n_seqs_out = total_seqs;
+  return seq_to_pop;
+}
+
+/* Main CNN simulation function */
+static void simulate_cnn(stree_t * stree)
+{
+  long sim, locus, i;
+  FILE * fp_cnn;
+  long n_seqs;
+
+  if (!opt_cnn_outfile)
+    fatal("CNN mode requires 'cnnfile' option");
+
+  printf("\n=== CNN Simulation Mode ===\n");
+  printf("Generating %ld simulations\n", opt_cnn_mode);
+  printf("Output file: %s\n", opt_cnn_outfile);
+
+  /* Initialize pattern lookup */
+  cnn_init_pattern_lookup(stree);
+
+  /* Build sequence to population mapping */
+  long * seq_to_pop = cnn_build_seq_to_pop(stree, &n_seqs);
+
+  /* Open output file and write header */
+  fp_cnn = xopen(opt_cnn_outfile, "wb");
+  cnn_write_header(fp_cnn, stree);
+
+  /* Allocate per-locus pattern count array */
+  long * pattern_counts = (long *)xmalloc(opt_locus_count * cnn_total_patterns * sizeof(long));
+
+  /* Create MSA structure for gtree_simulate */
+  msa_t * cnn_msa = (msa_t *)xmalloc(sizeof(msa_t));
+  msa_t * msa_array[1];
+  cnn_msa->count = (int)n_seqs;
+  cnn_msa->length = opt_locus_simlen;
+  cnn_msa->label = (char **)xmalloc(n_seqs * sizeof(char *));
+  cnn_msa->sequence = NULL;  /* Not needed for simulation */
+  {
+    long k = 0;
+    for (i = 0; i < stree->tip_count; i++)
+    {
+      for (long j = 0; j < opt_sp_seqcount[i]; j++)
+      {
+        char * label;
+        xasprintf(&label, "%s^%s%ld", stree->nodes[i]->label, stree->nodes[i]->label, j+1);
+        cnn_msa->label[k++] = label;
+      }
+    }
+  }
+
+  /* Initialize gtree simulation infrastructure */
+  list_t * maplist = NULL;
+  msa_array[0] = cnn_msa;
+  maplist = create_maplist_msa(stree, msa_array);
+  gtree_simulate_init(stree, maplist);
+
+  /* Main simulation loop */
+  for (sim = 0; sim < opt_cnn_mode; sim++)
+  {
+    /* Sample parameters from priors */
+    cnn_sample_parameters(stree);
+
+    /* Update migration rates in species tree */
+    if (opt_migration)
+      set_migration_rates(stree);
+
+    /* Reset all per-locus pattern counts */
+    memset(pattern_counts, 0, opt_locus_count * cnn_total_patterns * sizeof(long));
+
+    /* Loop over loci */
+    for (locus = 0; locus < opt_locus_count; locus++)
+    {
+      /* Simulate gene tree */
+      gtree_t * gtree = gtree_simulate(stree, cnn_msa, locus, NULL, 0, 0);
+
+      /* Set branch lengths */
+      for (i = 0; i < gtree->tip_count + gtree->inner_count; i++)
+      {
+        if (gtree->nodes[i]->parent)
+          gtree->nodes[i]->length = gtree->nodes[i]->parent->time - gtree->nodes[i]->time;
+      }
+
+      /* Allocate sequences */
+      for (i = 0; i < gtree->tip_count + gtree->inner_count; i++)
+      {
+        gtree->nodes[i]->data = xmalloc(opt_locus_simlen * sizeof(char));
+      }
+
+      /* Generate root sequence and evolve (JC69) */
+      make_root_seq(gtree->root, NULL);
+      evolve_jc69_recursive(gtree->root->left, 0, NULL);
+      evolve_jc69_recursive(gtree->root->right, 0, NULL);
+
+      /* Count patterns for this locus (store at offset locus * K) */
+      long * locus_patterns = pattern_counts + locus * cnn_total_patterns;
+      cnn_count_patterns(gtree, seq_to_pop, locus_patterns, opt_locus_simlen);
+
+      /* Free gene tree and sequences */
+      for (i = 0; i < gtree->tip_count + gtree->inner_count; i++)
+        free(gtree->nodes[i]->data);
+      gtree_destroy(gtree, NULL);
+    }
+
+    /* Write output record */
+    cnn_write_record(fp_cnn, pattern_counts, stree);
+
+    /* Progress report */
+    if ((sim + 1) % 1000 == 0 || sim + 1 == opt_cnn_mode)
+      printf("  %ld / %ld simulations completed\n", sim + 1, opt_cnn_mode);
+  }
+
+  /* Cleanup */
+  gtree_simulate_fini();
+  list_clear(maplist, map_dealloc);
+  free(maplist);
+  free(pattern_counts);
+  free(seq_to_pop);
+  cnn_free_pattern_lookup();
+  fclose(fp_cnn);
+
+  /* Free MSA structure */
+  for (i = 0; i < n_seqs; i++)
+    free(cnn_msa->label[i]);
+  free(cnn_msa->label);
+  free(cnn_msa);
+
+  printf("CNN simulation complete. Output written to %s\n", opt_cnn_outfile);
+}
+
+void cmd_simulate_cnn(void)
+{
+  /* Just a wrapper - cmd_simulate handles everything */
+  cmd_simulate();
+}
+
 void cmd_simulate()
 {
   long i;
@@ -2692,7 +3223,10 @@ void cmd_simulate()
   print_settings(stree);
   process_diploid(stree->tip_count);
 
-  simulate(stree);
+  if (opt_cnn_mode > 0)
+    simulate_cnn(stree);
+  else
+    simulate(stree);
 
   if (opt_migration)
   {

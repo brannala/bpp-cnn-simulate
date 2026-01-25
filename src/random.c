@@ -284,6 +284,17 @@ double legacy_rndbeta (long index, double p, double q)
    return gamma1/(gamma1+gamma2);
 }
 
+double legacy_rnd_loguniform(long index, double lo, double hi)
+{
+/* generates a random variate from log-uniform(lo, hi) distribution
+   equivalent to exp(uniform(log(lo), log(hi)))
+*/
+   double log_lo = log(lo);
+   double log_hi = log(hi);
+   double u = legacy_rndu(index);
+   return exp(log_lo + u * (log_hi - log_lo));
+}
+
 void legacy_rnddirichlet(long index, double * output, double * alpha, long k)
 {
   /* generates a random variate from the dirichlet distribution with K cats */

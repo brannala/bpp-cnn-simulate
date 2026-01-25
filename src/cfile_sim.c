@@ -689,6 +689,44 @@ static long get_delstring(const char * line, const char * del, char ** value)
   return ret;
 }
 
+static long parse_cnn_prior(const char * line, prior_spec_t * prior)
+{
+  char * s = xstrdup(line);
+  char * p = s;
+  char type_str[32];
+  long ret = 0;
+
+  /* skip leading whitespace */
+  while (*p && (*p == ' ' || *p == '\t')) p++;
+
+  /* parse: "loguniform 0.001 0.01" or "uniform 0.0 0.1" or "fixed 0.005" */
+  if (sscanf(p, "%31s", type_str) != 1)
+  {
+    free(s);
+    return 0;
+  }
+
+  if (!strcasecmp(type_str, "fixed"))
+  {
+    prior->type = 0;
+    ret = (sscanf(p, "%*s %lf", &prior->value) == 1);
+  }
+  else if (!strcasecmp(type_str, "uniform"))
+  {
+    prior->type = 1;
+    ret = (sscanf(p, "%*s %lf %lf", &prior->lo, &prior->hi) == 2);
+  }
+  else if (!strcasecmp(type_str, "loguniform"))
+  {
+    prior->type = 2;
+    if (sscanf(p, "%*s %lf %lf", &prior->lo, &prior->hi) == 2)
+      ret = (prior->lo > 0);
+  }
+
+  free(s);
+  return ret;
+}
+
 static long parse_migration(FILE * fp, const char * firstline, long line_count)
 {
   long i;
@@ -1294,7 +1332,16 @@ void load_cfile_sim()
       fatal("Syntax error when parsing file %s on line %ld",
             opt_simulate, line_count);
     
-    if (token_len == 4)
+    if (token_len == 3)
+    {
+      if (!strncasecmp(token,"cnn",3))
+      {
+        if (!get_long(value,&opt_cnn_mode) || opt_cnn_mode < 1)
+          fatal("Option 'cnn' expects a positive integer (line %ld)", line_count);
+        valid = 1;
+      }
+    }
+    else if (token_len == 4)
     {
       if (!strncasecmp(token,"seed",4))
       {
@@ -1383,6 +1430,18 @@ void load_cfile_sim()
           fatal("Option '%s' expects a string (line %ld)", token, line_count);
         valid = 1;
       }
+      else if (!strncasecmp(token,"cnnfile",7))
+      {
+        if (!get_string(value, &opt_cnn_outfile))
+          fatal("Option 'cnnfile' expects a filename (line %ld)", line_count);
+        valid = 1;
+      }
+      else if (!strncasecmp(token,"M_prior",7))
+      {
+        if (!parse_cnn_prior(value, &opt_cnn_M_prior))
+          fatal("Option 'M_prior' expects format: uniform/loguniform lo hi (line %ld)", line_count);
+        valid = 1;
+      }
     }
     else if (token_len == 8)
     {
@@ -1430,8 +1489,14 @@ void load_cfile_sim()
       {
         if (!get_long(value,&opt_migration))
           fatal("Option 'migration' expects one integer (line %ld)", line_count);
-        
+
         parse_migration(fp, value, line_count);
+        valid = 1;
+      }
+      else if (!strncasecmp(token,"tau_prior",9))
+      {
+        if (!parse_cnn_prior(value, &opt_cnn_tau_prior))
+          fatal("Option 'tau_prior' expects format: uniform/loguniform lo hi (line %ld)", line_count);
         valid = 1;
       }
     }
@@ -1457,6 +1522,12 @@ void load_cfile_sim()
         if (!parse_loci_and_lengths(value))
           fatal("Option 'loci&length' expects two positive integer values (line %ld)",
                 line_count);
+        valid = 1;
+      }
+      else if (!strncasecmp(token,"theta_prior",11))
+      {
+        if (!parse_cnn_prior(value, &opt_cnn_theta_prior))
+          fatal("Option 'theta_prior' expects format: uniform/loguniform lo hi (line %ld)", line_count);
         valid = 1;
       }
     }

@@ -472,6 +472,15 @@ typedef struct migspec_s
   char * outfile;       /* used only to store rates when simulating  */
 } migspec_t;
 
+/* CNN simulation mode prior specification */
+typedef struct prior_spec_s
+{
+  long type;       /* 0=fixed, 1=uniform, 2=loguniform */
+  double value;    /* Fixed value if type=0 */
+  double lo;       /* Lower bound */
+  double hi;       /* Upper bound */
+} prior_spec_t;
+
 typedef struct migbuffer_s
 {
   double time;
@@ -1150,6 +1159,7 @@ extern long opt_checkpoint_initial;
 extern long opt_checkpoint_step;
 extern long opt_cleandata;
 extern long opt_clock;
+extern long opt_cnn_mode;
 extern long opt_comply;
 extern long opt_constraint_count;
 extern long opt_corepin;
@@ -1338,6 +1348,7 @@ extern char * opt_reorder;
 extern char * opt_resume;
 extern char * opt_seqDates;
 extern char * opt_simulate;
+extern char * opt_cnn_outfile;
 extern char * opt_streenewick;
 extern char * opt_treefile;
 extern double * opt_basefreqs_params;
@@ -1346,6 +1357,9 @@ extern double * opt_finetune_mig_Mi;
 extern double * opt_finetune_theta;
 extern double * opt_qrates_params;
 extern migspec_t * opt_mig_specs;
+extern prior_spec_t opt_cnn_theta_prior;
+extern prior_spec_t opt_cnn_tau_prior;
+extern prior_spec_t opt_cnn_M_prior;
 extern long ** opt_migration_matrix;
 extern long ** opt_mig_bitmatrix;
 extern double ** opt_migration_events;
@@ -1808,6 +1822,7 @@ void legacy_init(void);
 void legacy_fini(void);
 double legacy_rndbeta(long index, double p, double q);
 double legacy_rndgamma(long index, double a);
+double legacy_rnd_loguniform(long index, double lo, double hi);
 unsigned int get_legacy_rndu_status(long index);
 void set_legacy_rndu_status(long index, unsigned int x);
 void legacy_rnddirichlet(long index, double * output, double * alpha, long k);
@@ -2986,6 +3001,7 @@ void load_cfile_sim(void);
 /* functions in simulate.c */
 
 void cmd_simulate(void);
+void cmd_simulate_cnn(void);
 double QuantileChi2(double prob, double v);
 
 /* functions in threads.c */
