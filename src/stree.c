@@ -1567,6 +1567,20 @@ static void stree_init_tau(stree_t * stree, long thread_index, int * tau_ctl)
 	   }
    }
 
+   /* override tau values from fixtau control file keyword */
+   if (opt_fixed_tau && opt_fixtau_vals[0] > 0)
+   {
+     /* fixtau = tau_1 tau_root
+        For 3-species tree: inner_count=2, nodes[tip_count]=inner, root=last.
+        General: assign tau_root to root, tau_1 to other inner nodes. */
+     stree->root->tau = opt_fixtau_vals[1];
+     for (i = stree->tip_count; i < total_nodes; ++i)
+     {
+       if (stree->nodes[i] != stree->root && stree->nodes[i]->tau > 0)
+         stree->nodes[i]->tau = opt_fixtau_vals[0];
+     }
+   }
+
    /* check to see if everything is OK */
    if (opt_msci)
    {
@@ -2695,6 +2709,28 @@ static void stree_init_theta(stree_t * stree,
   {
     if (stree->nodes[i]->linked_theta && stree->nodes[i]->has_theta)
       stree->nodes[i]->theta = stree->nodes[i]->linked_theta->theta;
+  }
+
+  /* override theta values from fixtheta control file keyword */
+  if (opt_fixed_theta && opt_fixtheta_vals)
+  {
+    /* fixtheta = theta_1 theta_2 ... theta_N
+       Values map to nodes in order: tips 0..tip_count-1, then inner nodes.
+       Only nodes with theta > 0 (has_theta) are assigned. */
+    long k = 0;
+    unsigned int total = stree->tip_count + stree->inner_count + stree->hybrid_count;
+    for (i = 0; i < total; ++i)
+    {
+      if (stree->nodes[i]->theta > 0)
+      {
+        if (k < opt_fixtheta_count)
+          stree->nodes[i]->theta = opt_fixtheta_vals[k];
+        k++;
+      }
+    }
+    if (k != opt_fixtheta_count)
+      fatal("fixtheta: expected %ld theta values but species tree has %ld "
+            "populations with theta", opt_fixtheta_count, k);
   }
 
   /* deallocate seqcount */

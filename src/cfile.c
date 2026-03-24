@@ -3095,6 +3095,25 @@ void load_cfile()
           fatal("Option 'wprior' expects two doubles (line %ld)", line_count);
         valid = 1;
       }
+      else if (!strncasecmp(token,"fixtau",6))
+      {
+        long count;
+        const char * p = value;
+        count = get_double(p, &opt_fixtau_vals[0]);
+        if (!count)
+          fatal("Option 'fixtau' expects two doubles (line %ld)", line_count);
+        p += count;
+        count = get_double(p, &opt_fixtau_vals[1]);
+        if (!count)
+          fatal("Option 'fixtau' expects two doubles (line %ld)", line_count);
+        if (opt_fixtau_vals[0] <= 0 || opt_fixtau_vals[1] <= 0)
+          fatal("Option 'fixtau' values must be positive (line %ld)", line_count);
+        if (opt_fixtau_vals[0] >= opt_fixtau_vals[1])
+          fatal("Option 'fixtau': tau_1 must be less than tau_root (line %ld)",
+                line_count);
+        opt_fixed_tau = 1;
+        valid = 1;
+      }
     }
     else if (token_len == 7)
     {
@@ -3196,6 +3215,38 @@ void load_cfile()
                 "  tauprior = invgamma alpha beta     # for inverse gamma prior\n"
                 "  tauprior = gamma alpha beta        # for gamma prior\n",
                 line_count);
+        valid = 1;
+      }
+      else if (!strncasecmp(token,"fixtheta",8))
+      {
+        /* Parse variable number of theta values (one per node with theta) */
+        long count;
+        const char * p = value;
+        long n = 0;
+        long capacity = 16;
+        opt_fixtheta_vals = (double *)xmalloc(capacity * sizeof(double));
+        while (1)
+        {
+          double v;
+          count = get_double(p, &v);
+          if (!count) break;
+          if (n >= capacity)
+          {
+            capacity *= 2;
+            opt_fixtheta_vals = (double *)xrealloc(opt_fixtheta_vals,
+                                                    capacity * sizeof(double));
+          }
+          if (v <= 0)
+            fatal("Option 'fixtheta' values must be positive (line %ld)",
+                  line_count);
+          opt_fixtheta_vals[n++] = v;
+          p += count;
+        }
+        if (n == 0)
+          fatal("Option 'fixtheta' expects at least one double (line %ld)",
+                line_count);
+        opt_fixtheta_count = n;
+        opt_fixed_theta = 1;
         valid = 1;
       }
       else if (!strncasecmp(token,"heredity",8))
