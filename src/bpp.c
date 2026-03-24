@@ -93,6 +93,8 @@ long opt_exp_sim;
 long opt_finetune_mrate_mode;
 long opt_finetune_reset;
 long opt_finetune_theta_count;
+long opt_fixed_tau;
+long opt_fixed_theta;
 long opt_finetune_theta_mode;
 long opt_help;
 long opt_keep_labels;
@@ -344,6 +346,8 @@ static struct option long_options[] =
   {"keep-labels",          no_argument,       0, 0 },  /* 52 */
   {"wrate_mode",           required_argument, 0, 0 },  /* 53 */
   {"wrate-showeps",        no_argument,       0, 0 },  /* 54 */
+  {"fixed-theta",          no_argument,       0, 0 },  /* 55 */
+  {"fixed-tau",            no_argument,       0, 0 },  /* 56 */
   { 0, 0, 0, 0 }
 };
 
@@ -514,6 +518,8 @@ void args_init(int argc, char ** argv)
   opt_est_mubar = 0;
   opt_est_stree = 0;
   opt_est_theta = 1;
+  opt_fixed_tau = 0;
+  opt_fixed_theta = 0;
   opt_exp_imrb = 1;
   opt_exp_randomize = 0;
   opt_exp_theta = 0;
@@ -956,6 +962,14 @@ void args_init(int argc, char ** argv)
         opt_mrate_gibbs_showall_eps = 1;
         break;
 
+      case 55:
+        opt_fixed_theta = 1;
+        break;
+
+      case 56:
+        opt_fixed_tau = 1;
+        break;
+
       default:
         fatal("Internal error in option parsing");
     }
@@ -1104,6 +1118,8 @@ void cmd_help()
           "  --wrate-showeps          show individual step lengths/pjumps for each W\n"
           "  --extend INTEGER         extend resumed analysis by number of MCMC samples\n"
           "  --keep-labels            keep original node labels when summarizing results\n"
+          "  --fixed-theta            fix theta values (disable theta MCMC moves)\n"
+          "  --fixed-tau              fix tau values (disable tau MCMC moves)\n"
           "\n"
          );
 

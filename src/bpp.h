@@ -1193,6 +1193,8 @@ extern long opt_est_geneflow;
 extern long opt_est_mubar;
 extern long opt_est_stree;
 extern long opt_est_theta;
+extern long opt_fixed_tau;
+extern long opt_fixed_theta;
 extern long opt_exp_imrb;
 extern long opt_exp_randomize;
 extern long opt_exp_theta;

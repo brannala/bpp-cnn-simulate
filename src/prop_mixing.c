@@ -314,7 +314,7 @@ long proposal_mixing(gtree_t ** gtree, stree_t * stree, locus_t ** locus)
   for (i=0,k=0; i < stree->locus_count; ++i)
     k += gtree[i]->inner_count; 
 
-  lnacceptance = (tau_count + k)*lnc;
+  lnacceptance = ((opt_fixed_tau ? 0 : tau_count) + k)*lnc;
 
   /* account for migration events */
   if (opt_migration)
@@ -336,7 +336,7 @@ long proposal_mixing(gtree_t ** gtree, stree_t * stree, locus_t ** locus)
     snodes[i] = stree->nodes[i];
 
   /* change thetas */
-  if (opt_est_theta && opt_mix_theta_update)
+  if (opt_est_theta && opt_mix_theta_update && !opt_fixed_theta)
   {
     for (i = 0; i < nodes_count; ++i)
     {
@@ -465,6 +465,8 @@ long proposal_mixing(gtree_t ** gtree, stree_t * stree, locus_t ** locus)
 
 
   /* change the taus */
+  if (!opt_fixed_tau)
+  {
   if (opt_msci)
   {
     for (i = stree->tip_count; i < stree->tip_count+stree->inner_count; ++i)
@@ -494,7 +496,7 @@ long proposal_mixing(gtree_t ** gtree, stree_t * stree, locus_t ** locus)
           snodes[i]->hybrid->tau        = snodes[i]->tau;
           snodes[i]->right->tau         = snodes[i]->tau;
           snodes[i]->right->hybrid->tau = snodes[i]->tau;
-          
+
         }
       }
       if (!snodes[i]->parent)
@@ -538,6 +540,7 @@ long proposal_mixing(gtree_t ** gtree, stree_t * stree, locus_t ** locus)
       }
     }
   }
+  } /* !opt_fixed_tau */
   
   if (!opt_est_theta)
     logpr = stree->notheta_logpr;

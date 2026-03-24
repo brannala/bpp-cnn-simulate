@@ -5576,7 +5576,7 @@ void cmd_run()
     if (opt_a1b1file && fp_a1b1 && i >= 0 && (i+1)%opt_samplefreq == 0)
       fprintf(fp_a1b1,"%ld", i+1);
       
-    if (opt_est_theta)
+    if (opt_est_theta && !opt_fixed_theta)
     {
       stree_propose_theta(gtree,locus,stree, ft_round_theta_gibbs, ft_round_theta_slide);
 
@@ -5593,7 +5593,7 @@ void cmd_run()
  
     /* propose species tree taus */     
     #if 1
-    if (stree->inner_count >= 1 && stree->root->tau > 0)
+    if (stree->inner_count >= 1 && stree->root->tau > 0 && !opt_fixed_tau)
     {
       ratio = 0;
       if(!opt_usedata_fix_gtree && opt_migration)
@@ -5624,7 +5624,7 @@ void cmd_run()
     }    
 
     /* mixing step */
-    if (!opt_datefile && !opt_usedata_fix_gtree)
+    if (!opt_datefile && !opt_usedata_fix_gtree && !opt_fixed_tau && !opt_fixed_theta)
     {
       ratio = proposal_mixing(gtree, stree, locus);
       RMEAN_UPDATE(g_pj_mix, ft_round, ratio);
