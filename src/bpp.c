@@ -95,6 +95,7 @@ long opt_finetune_reset;
 long opt_finetune_theta_count;
 long opt_fixed_tau;
 long opt_fixed_theta;
+long opt_locustheta;
 double opt_fixtau_vals[2];
 double * opt_fixtheta_vals;
 long opt_fixtheta_count;
@@ -351,6 +352,7 @@ static struct option long_options[] =
   {"wrate-showeps",        no_argument,       0, 0 },  /* 54 */
   {"fixed-theta",          no_argument,       0, 0 },  /* 55 */
   {"fixed-tau",            no_argument,       0, 0 },  /* 56 */
+  {"locus-theta",          no_argument,       0, 0 },  /* 57 */
   { 0, 0, 0, 0 }
 };
 
@@ -523,6 +525,7 @@ void args_init(int argc, char ** argv)
   opt_est_theta = 1;
   opt_fixed_tau = 0;
   opt_fixed_theta = 0;
+  opt_locustheta = 0;
   opt_fixtau_vals[0] = 0;
   opt_fixtau_vals[1] = 0;
   opt_fixtheta_vals = NULL;
@@ -977,6 +980,10 @@ void args_init(int argc, char ** argv)
         opt_fixed_tau = 1;
         break;
 
+      case 57:
+        opt_locustheta = 1;
+        break;
+
       default:
         fatal("Internal error in option parsing");
     }
@@ -1127,6 +1134,7 @@ void cmd_help()
           "  --keep-labels            keep original node labels when summarizing results\n"
           "  --fixed-theta            fix theta values (disable theta MCMC moves)\n"
           "  --fixed-tau              fix tau values (disable tau MCMC moves)\n"
+          "  --locus-theta            per-locus theta integration (hierarchical prior)\n"
           "\n"
          );
 

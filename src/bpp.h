@@ -1195,6 +1195,7 @@ extern long opt_est_stree;
 extern long opt_est_theta;
 extern long opt_fixed_tau;
 extern long opt_fixed_theta;
+extern long opt_locustheta;
 extern double opt_fixtau_vals[2];
 extern double * opt_fixtheta_vals;
 extern long opt_fixtheta_count;

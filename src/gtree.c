@@ -3827,12 +3827,33 @@ double update_logpg_contrib(stree_t * stree, snode_t * snode)
     }
   }
 
-  if (coal_count_sum)
-    logpr += opt_theta_alpha*log(opt_theta_beta) - lgamma(opt_theta_alpha) -
-    (opt_theta_alpha + coal_count_sum)*log(opt_theta_beta + c2j_sum) +
-    lgamma(opt_theta_alpha + coal_count_sum);
+  if (opt_locustheta)
+  {
+    /* Per-locus hierarchical theta: each locus integrates its own theta_j
+       independently under IG(alpha, beta). This gives per-locus IG integrals
+       instead of a single joint integral across all loci. */
+    long i;
+    for (i = 0; i < opt_locus_count; ++i)
+    {
+      long c = snode->coal_count[i];
+      double T2h = snode->C2ji[i];
+      if (c > 0)
+        logpr += opt_theta_alpha*log(opt_theta_beta) - lgamma(opt_theta_alpha)
+                 + lgamma(opt_theta_alpha + c)
+                 - (opt_theta_alpha + c)*log(opt_theta_beta + T2h);
+      else if (T2h > 0)
+        logpr -= opt_theta_alpha * log(1 + T2h / opt_theta_beta);
+    }
+  }
   else
-    logpr -= opt_theta_alpha * log(1 + c2j_sum / opt_theta_beta);
+  {
+    if (coal_count_sum)
+      logpr += opt_theta_alpha*log(opt_theta_beta) - lgamma(opt_theta_alpha) -
+      (opt_theta_alpha + coal_count_sum)*log(opt_theta_beta + c2j_sum) +
+      lgamma(opt_theta_alpha + coal_count_sum);
+    else
+      logpr -= opt_theta_alpha * log(1 + c2j_sum / opt_theta_beta);
+  }
 
   /* TODO: this always updates the 'notheta_old_logpr_contrib'. Sometimes we
      do not want to this update because there could be multiple changes on
